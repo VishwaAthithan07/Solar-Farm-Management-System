@@ -1,0 +1,26 @@
+{
+  "name": "renewable-solar-farm",
+  "version": "1.0.0",
+  "description": "Renewable Solar Farm Management System - Academic DBMS Web Application",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/**/*.test.js",
+    "hash": "node scripts/generate_hash.js"
+  },
+  "keywords": [
+    "solar-farm",
+    "express",
+    "mysql",
+    "academic-dbms"
+  ],
+  "author": "G S VISHWA ATHITHAN",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "mysql2": "^3.12.0"
+  }
+}

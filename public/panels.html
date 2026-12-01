@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Solar Panels - Renewable Solar Farm Management System</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <div id="sidebar-container"></div>
+
+    <div class="main-wrapper">
+      <div id="topbar-container"></div>
+
+      <main class="page-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--brand-blue)"><path d="M6.05 8.05L4.64 6.64 3.22 8.05l1.41 1.41 1.42-1.41zM12 4h-2v4h2V4zm6.95 2.64l-1.41 1.41 1.41 1.41 1.41-1.41-1.41-1.41zM12 10.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11z"/></svg>
+              Solar Panels
+            </h1>
+            <p class="page-subtitle">Track photovoltaic panels mounted in field solar arrays</p>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="add-panel-btn">
+              <span>+ Add Solar Panel</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input type="text" class="search-input" id="search-panels" placeholder="Search panels by ID, model, array...">
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-dim);" id="panel-count-badge">Loading...</div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="panels-table">
+              <thead>
+                <tr>
+                  <th>Panel ID (PK)</th>
+                  <th>Solar Array (FK)</th>
+                  <th>Model</th>
+                  <th>Rated Power (W)</th>
+                  <th>Installed Date</th>
+                  <th>Status</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="panels-tbody">
+                <tr><td colspan="7" style="text-align: center; padding: 36px;"><div class="spinner"></div>Loading panels...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal for Add/Edit Solar Panel -->
+  <div class="modal-overlay" id="panel-modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="panel-modal-title">Add New Solar Panel</h3>
+        <button class="modal-close" id="panel-modal-close">&times;</button>
+      </div>
+      <form id="panel-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="panel_id">Panel ID <span class="required">*</span></label>
+            <input class="form-input" type="text" id="panel_id" required maxlength="20" placeholder="e.g. PAN-1006">
+            <div class="form-hint">Primary Key (e.g. PAN-1001 to PAN-1005)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="array_id">Solar Array <span class="required">*</span></label>
+            <select class="form-select" id="array_id" required>
+              <option value="">Select a Solar Array...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="panel_model">Panel Model <span class="required">*</span></label>
+            <input class="form-input" type="text" id="panel_model" required maxlength="50" placeholder="e.g. SunMax-450, HelioPro-550">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="rated_watt">Rated Wattage (W) <span class="required">*</span></label>
+            <input class="form-input" type="number" id="rated_watt" required min="1" step="1" placeholder="e.g. 500">
+            <div class="form-hint">Must be greater than 0</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="installation_date">Installation Date <span class="required">*</span></label>
+            <input class="form-input" type="date" id="installation_date" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="panel_status">Panel Status <span class="required">*</span></label>
+            <select class="form-select" id="panel_status" required>
+              <option value="Active">Active</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="panel-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="panel-submit-btn">Save Panel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    let isEditing = false;
+    let editingId = null;
+    let cachedArrays = [];
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      UI.initLayout('panels');
+      const user = await UI.requireAuthentication();
+      if (!user) return;
+
+      UI.setupTableSearch('search-panels', 'panels-table', 'panel-count-badge');
+      await Promise.all([loadPanels(), loadArraysDropdown()]);
+
+      const modalOverlay = document.getElementById('panel-modal-overlay');
+      const addBtn = document.getElementById('add-panel-btn');
+      const closeBtn = document.getElementById('panel-modal-close');
+      const cancelBtn = document.getElementById('panel-modal-cancel');
+
+      addBtn.addEventListener('click', () => openPanelModal());
+      closeBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+      cancelBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+
+      document.getElementById('panel-form').addEventListener('submit', handleFormSubmit);
+    });
+
+    async function loadArraysDropdown() {
+      try {
+        cachedArrays = await API.getArrays();
+      } catch (err) {
+        console.error('Error fetching arrays:', err);
+      }
+    }
+
+    async function loadPanels() {
+      const tbody = document.getElementById('panels-tbody');
+      const countBadge = document.getElementById('panel-count-badge');
+      try {
+        const panels = await API.getPanels();
+        countBadge.textContent = `${panels.length} panel(s) found`;
+        tbody.innerHTML = '';
+
+        if (panels.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-dim); padding: 32px;">No solar panels found in database.</td></tr>`;
+          return;
+        }
+
+        panels.forEach(p => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><span class="badge badge-tag">${UI.esc(p.panel_id)}</span></td>
+            <td><a href="/arrays.html" style="color: var(--bright-blue); text-decoration: none; font-weight: 600;">Array #${UI.esc(p.array_id)}</a> <span style="font-size: 0.75rem; color: var(--text-dim);">(${UI.esc(p.array_location || '')})</span></td>
+            <td><strong>${UI.esc(p.panel_model)}</strong></td>
+            <td style="color: var(--text-main); font-weight: 600;">${UI.esc(p.rated_watt)} W</td>
+            <td>${UI.esc(p.installation_date)}</td>
+            <td>${UI.createStatusBadge(p.panel_status)}</td>
+            <td style="text-align: right;">
+              <div class="table-actions" style="justify-content: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="editPanel('${encodeURIComponent(p.panel_id)}')">Edit</button>
+                <button class="btn-icon delete" title="Delete" onclick="deletePanel('${encodeURIComponent(p.panel_id)}')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        const td = document.createElement('td');
+        td.colSpan = 7;
+        td.style.cssText = 'text-align: center; color: var(--accent-danger); padding: 24px;';
+        td.textContent = 'Failed to load panels: ' + (err.message || 'Unknown error');
+        const errRow = document.createElement('tr');
+        errRow.appendChild(td);
+        tbody.innerHTML = '';
+        tbody.appendChild(errRow);
+      }
+    }
+
+    function populateArrayDropdown(selectedArrayId = '') {
+      const select = document.getElementById('array_id');
+      select.innerHTML = '<option value="">Select a Solar Array...</option>';
+      cachedArrays.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a.array_id;
+        opt.textContent = `Array #${a.array_id} - ${a.array_location}`;
+        if (Number(a.array_id) === Number(selectedArrayId)) opt.selected = true;
+        select.appendChild(opt);
+      });
+    }
+
+    function openPanelModal(panel = null) {
+      isEditing = !!panel;
+      editingId = panel ? panel.panel_id : null;
+
+      const titleEl = document.getElementById('panel-modal-title');
+      const idInput = document.getElementById('panel_id');
+      const modelInput = document.getElementById('panel_model');
+      const wattInput = document.getElementById('rated_watt');
+      const dateInput = document.getElementById('installation_date');
+      const statusInput = document.getElementById('panel_status');
+
+      populateArrayDropdown(panel ? panel.array_id : '');
+
+      if (isEditing) {
+        titleEl.textContent = 'Edit Solar Panel';
+        idInput.value = panel.panel_id;
+        idInput.disabled = true;
+        modelInput.value = panel.panel_model;
+        wattInput.value = panel.rated_watt;
+        dateInput.value = panel.installation_date;
+        statusInput.value = panel.panel_status;
+      } else {
+        titleEl.textContent = 'Add New Solar Panel';
+        document.getElementById('panel-form').reset();
+        idInput.disabled = false;
+        dateInput.value = new Date().toISOString().slice(0, 10);
+        statusInput.value = 'Active';
+      }
+
+      document.getElementById('panel-modal-overlay').classList.add('active');
+    }
+
+    window.editPanel = async (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      try {
+        const panel = await API.getPanel(id);
+        openPanelModal(panel);
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      }
+    };
+
+    window.deletePanel = (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      UI.showConfirmDialog({
+        title: 'Delete Solar Panel',
+        message: `Are you sure you want to delete '${id}'?`,
+        onConfirm: async () => {
+          try {
+            await API.deletePanel(id);
+            UI.showToast(`Solar Panel '${id}' deleted successfully.`, 'success');
+            await loadPanels();
+          } catch (err) {
+            UI.showToast(err.message, 'error');
+          }
+        }
+      });
+    };
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const submitBtn = document.getElementById('panel-submit-btn');
+      UI.setButtonLoading(submitBtn, true, isEditing ? 'Saving...' : 'Adding...');
+
+      const payload = {
+        panel_id: document.getElementById('panel_id').value.trim(),
+        array_id: Number(document.getElementById('array_id').value),
+        panel_model: document.getElementById('panel_model').value.trim(),
+        rated_watt: Number(document.getElementById('rated_watt').value),
+        installation_date: document.getElementById('installation_date').value,
+        panel_status: document.getElementById('panel_status').value
+      };
+
+      try {
+        if (isEditing) {
+          await API.updatePanel(editingId, {
+            array_id: payload.array_id,
+            panel_model: payload.panel_model,
+            rated_watt: payload.rated_watt,
+            installation_date: payload.installation_date,
+            panel_status: payload.panel_status
+          });
+          UI.showToast(`Panel '${editingId}' updated successfully.`, 'success');
+        } else {
+          await API.createPanel(payload);
+          UI.showToast(`Panel '${payload.panel_id}' created successfully.`, 'success');
+        }
+
+        document.getElementById('panel-modal-overlay').classList.remove('active');
+        await loadPanels();
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      } finally {
+        UI.setButtonLoading(submitBtn, false);
+      }
+    }
+  </script>
+</body>
+</html>

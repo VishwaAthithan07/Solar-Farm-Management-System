@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Substations - Renewable Solar Farm Management System</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <div id="sidebar-container"></div>
+
+    <div class="main-wrapper">
+      <div id="topbar-container"></div>
+
+      <main class="page-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--brand-blue)"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+              Grid Substations
+            </h1>
+            <p class="page-subtitle">Manage power grid distribution substations receiving farm electricity</p>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="add-substation-btn">
+              <span>+ Add Substation</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input type="text" class="search-input" id="search-substations" placeholder="Search substations by name, location...">
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-dim);" id="substation-count-badge">Loading...</div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="substations-table">
+              <thead>
+                <tr>
+                  <th>Substation Name (PK)</th>
+                  <th>Location</th>
+                  <th>Voltage (kV)</th>
+                  <th>Operational Status</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="substations-tbody">
+                <tr><td colspan="5" style="text-align: center; padding: 36px;"><div class="spinner"></div>Loading substations...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal for Add/Edit Substation -->
+  <div class="modal-overlay" id="substation-modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="substation-modal-title">Add New Substation</h3>
+        <button class="modal-close" id="substation-modal-close">&times;</button>
+      </div>
+      <form id="substation-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="substation_name">Substation Name <span class="required">*</span></label>
+            <input class="form-input" type="text" id="substation_name" required maxlength="50" placeholder="e.g. Substation Delta">
+            <div class="form-hint">Primary Key (cannot be changed after creation)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="location">Location <span class="required">*</span></label>
+            <input class="form-input" type="text" id="location" required maxlength="100" placeholder="e.g. Mojave Grid Zone">
+            <div class="form-hint">Must be unique across all substations</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="voltage_kv">Voltage Level (kV) <span class="required">*</span></label>
+            <select class="form-select" id="voltage_kv" required>
+              <option value="115">115 kV</option>
+              <option value="230">230 kV</option>
+              <option value="400">400 kV</option>
+            </select>
+            <div class="form-hint">CHECK constraint allows 115, 230, or 400 kV only</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="operational_status">Operational Status <span class="required">*</span></label>
+            <select class="form-select" id="operational_status" required>
+              <option value="Operational">Operational</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Standby">Standby</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="substation-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="substation-submit-btn">Save Substation</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    let isEditing = false;
+    let editingId = null;
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      UI.initLayout('substations');
+      const user = await UI.requireAuthentication();
+      if (!user) return;
+
+      UI.setupTableSearch('search-substations', 'substations-table', 'substation-count-badge');
+      await loadSubstations();
+
+      // Modal setup
+      const modalOverlay = document.getElementById('substation-modal-overlay');
+      const addBtn = document.getElementById('add-substation-btn');
+      const closeBtn = document.getElementById('substation-modal-close');
+      const cancelBtn = document.getElementById('substation-modal-cancel');
+
+      addBtn.addEventListener('click', () => openSubstationModal());
+      closeBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+      cancelBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+
+      // Form submission
+      document.getElementById('substation-form').addEventListener('submit', handleFormSubmit);
+    });
+
+    async function loadSubstations() {
+      const tbody = document.getElementById('substations-tbody');
+      const countBadge = document.getElementById('substation-count-badge');
+      try {
+        const substations = await API.getSubstations();
+        countBadge.textContent = `${substations.length} substation(s) found`;
+        tbody.innerHTML = '';
+
+        if (substations.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-dim); padding: 32px;">No substations found in database.</td></tr>`;
+          return;
+        }
+
+        substations.forEach(s => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><strong>${UI.esc(s.substation_name)}</strong></td>
+            <td>${UI.esc(s.location)}</td>
+            <td><span class="badge badge-tag">${UI.esc(s.voltage_kv)} kV</span></td>
+            <td>${UI.createStatusBadge(s.operational_status)}</td>
+            <td style="text-align: right;">
+              <div class="table-actions" style="justify-content: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="editSubstation('${encodeURIComponent(s.substation_name)}')">Edit</button>
+                <button class="btn-icon delete" title="Delete" onclick="deleteSubstation('${encodeURIComponent(s.substation_name)}')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.style.cssText = 'text-align: center; color: var(--accent-danger); padding: 24px;';
+        td.textContent = 'Failed to load substations: ' + (err.message || 'Unknown error');
+        const errRow = document.createElement('tr');
+        errRow.appendChild(td);
+        tbody.innerHTML = '';
+        tbody.appendChild(errRow);
+      }
+    }
+
+    function openSubstationModal(substation = null) {
+      isEditing = !!substation;
+      editingId = substation ? substation.substation_name : null;
+
+      const titleEl = document.getElementById('substation-modal-title');
+      const nameInput = document.getElementById('substation_name');
+      const locationInput = document.getElementById('location');
+      const voltageInput = document.getElementById('voltage_kv');
+      const statusInput = document.getElementById('operational_status');
+
+      if (isEditing) {
+        titleEl.textContent = 'Edit Substation';
+        nameInput.value = substation.substation_name;
+        nameInput.disabled = true; // Primary key cannot be updated
+        locationInput.value = substation.location;
+        voltageInput.value = substation.voltage_kv;
+        statusInput.value = substation.operational_status;
+      } else {
+        titleEl.textContent = 'Add New Substation';
+        document.getElementById('substation-form').reset();
+        nameInput.disabled = false;
+        voltageInput.value = '115';
+        statusInput.value = 'Operational';
+      }
+
+      document.getElementById('substation-modal-overlay').classList.add('active');
+    }
+
+    window.editSubstation = async (encodedName) => {
+      const name = decodeURIComponent(encodedName);
+      try {
+        const s = await API.getSubstation(name);
+        openSubstationModal(s);
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      }
+    };
+
+    window.deleteSubstation = (encodedName) => {
+      const name = decodeURIComponent(encodedName);
+      UI.showConfirmDialog({
+        title: 'Delete Substation',
+        message: `Are you sure you want to delete '${name}'? This operation will be rejected if any power grid feeds reference it.`,
+        onConfirm: async () => {
+          try {
+            await API.deleteSubstation(name);
+            UI.showToast(`Substation '${name}' deleted successfully.`, 'success');
+            await loadSubstations();
+          } catch (err) {
+            UI.showToast(err.message, 'error');
+          }
+        }
+      });
+    };
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const submitBtn = document.getElementById('substation-submit-btn');
+      UI.setButtonLoading(submitBtn, true, isEditing ? 'Saving...' : 'Adding...');
+
+      const payload = {
+        substation_name: document.getElementById('substation_name').value.trim(),
+        location: document.getElementById('location').value.trim(),
+        voltage_kv: Number(document.getElementById('voltage_kv').value),
+        operational_status: document.getElementById('operational_status').value
+      };
+
+      try {
+        if (isEditing) {
+          await API.updateSubstation(editingId, {
+            location: payload.location,
+            voltage_kv: payload.voltage_kv,
+            operational_status: payload.operational_status
+          });
+          UI.showToast(`Substation '${editingId}' updated successfully.`, 'success');
+        } else {
+          await API.createSubstation(payload);
+          UI.showToast(`Substation '${payload.substation_name}' created successfully.`, 'success');
+        }
+
+        document.getElementById('substation-modal-overlay').classList.remove('active');
+        await loadSubstations();
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      } finally {
+        UI.setButtonLoading(submitBtn, false);
+      }
+    }
+  </script>
+</body>
+</html>

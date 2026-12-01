@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Solar Arrays - Renewable Solar Farm Management System</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <div id="sidebar-container"></div>
+
+    <div class="main-wrapper">
+      <div id="topbar-container"></div>
+
+      <main class="page-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--brand-blue)"><path d="M4 4h7v7H4zm9 0h7v7h-7zm-9 9h7v7H4zm9 0h7v7h-7z"/></svg>
+              Solar Arrays
+            </h1>
+            <p class="page-subtitle">Manage physical field clusters grouping solar panels and inverters</p>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="add-array-btn">
+              <span>+ Add Solar Array</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input type="text" class="search-input" id="search-arrays" placeholder="Search arrays by ID, location, brand...">
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-dim);" id="array-count-badge">Loading...</div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="arrays-table">
+              <thead>
+                <tr>
+                  <th>Array ID (PK)</th>
+                  <th>Field Location</th>
+                  <th>Primary Inverter Brand</th>
+                  <th>Panel Count</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="arrays-tbody">
+                <tr><td colspan="5" style="text-align: center; padding: 36px;"><div class="spinner"></div>Loading solar arrays...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal for Add/Edit Solar Array -->
+  <div class="modal-overlay" id="array-modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="array-modal-title">Add New Solar Array</h3>
+        <button class="modal-close" id="array-modal-close">&times;</button>
+      </div>
+      <form id="array-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="array_id">Array ID <span class="required">*</span></label>
+            <input class="form-input" type="number" id="array_id" required min="1" step="1" placeholder="e.g. 7206">
+            <div class="form-hint">Unique integer identifier (e.g. 7201–7205)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="array_location">Field Location <span class="required">*</span></label>
+            <input class="form-input" type="text" id="array_location" required maxlength="100" placeholder="e.g. Mojave Sector East">
+            <div class="form-hint">Must be unique across all arrays</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inverter_brand">Inverter Brand <span class="required">*</span></label>
+            <input class="form-input" type="text" id="inverter_brand" required maxlength="50" placeholder="e.g. InvenTech, PowerSync">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="panel_count">Panel Count <span class="required">*</span></label>
+            <input class="form-input" type="number" id="panel_count" required min="1" step="1" placeholder="e.g. 45000">
+            <div class="form-hint">Must be an integer greater than 0</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="array-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="array-submit-btn">Save Array</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    let isEditing = false;
+    let editingId = null;
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      UI.initLayout('arrays');
+      const user = await UI.requireAuthentication();
+      if (!user) return;
+
+      UI.setupTableSearch('search-arrays', 'arrays-table', 'array-count-badge');
+      await loadArrays();
+
+      const modalOverlay = document.getElementById('array-modal-overlay');
+      const addBtn = document.getElementById('add-array-btn');
+      const closeBtn = document.getElementById('array-modal-close');
+      const cancelBtn = document.getElementById('array-modal-cancel');
+
+      addBtn.addEventListener('click', () => openArrayModal());
+      closeBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+      cancelBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+
+      document.getElementById('array-form').addEventListener('submit', handleFormSubmit);
+    });
+
+    async function loadArrays() {
+      const tbody = document.getElementById('arrays-tbody');
+      const countBadge = document.getElementById('array-count-badge');
+      try {
+        const arrays = await API.getArrays();
+        countBadge.textContent = `${arrays.length} solar array(s) found`;
+        tbody.innerHTML = '';
+
+        if (arrays.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-dim); padding: 32px;">No solar arrays found in database.</td></tr>`;
+          return;
+        }
+
+        arrays.forEach(a => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><span class="badge badge-tag">#${UI.esc(a.array_id)}</span></td>
+            <td><strong>${UI.esc(a.array_location)}</strong></td>
+            <td>${UI.esc(a.inverter_brand)}</td>
+            <td style="color: var(--text-main); font-weight: 600;">${Number(a.panel_count).toLocaleString()} panels</td>
+            <td style="text-align: right;">
+              <div class="table-actions" style="justify-content: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="editArray(${a.array_id})">Edit</button>
+                <button class="btn-icon delete" title="Delete" onclick="deleteArray(${a.array_id})">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.style.cssText = 'text-align: center; color: var(--accent-danger); padding: 24px;';
+        td.textContent = 'Failed to load solar arrays: ' + (err.message || 'Unknown error');
+        const errRow = document.createElement('tr');
+        errRow.appendChild(td);
+        tbody.innerHTML = '';
+        tbody.appendChild(errRow);
+      }
+    }
+
+    function openArrayModal(arrayItem = null) {
+      isEditing = !!arrayItem;
+      editingId = arrayItem ? arrayItem.array_id : null;
+
+      const titleEl = document.getElementById('array-modal-title');
+      const idInput = document.getElementById('array_id');
+      const locationInput = document.getElementById('array_location');
+      const brandInput = document.getElementById('inverter_brand');
+      const countInput = document.getElementById('panel_count');
+
+      if (isEditing) {
+        titleEl.textContent = 'Edit Solar Array';
+        idInput.value = arrayItem.array_id;
+        idInput.disabled = true;
+        locationInput.value = arrayItem.array_location;
+        brandInput.value = arrayItem.inverter_brand;
+        countInput.value = arrayItem.panel_count;
+      } else {
+        titleEl.textContent = 'Add New Solar Array';
+        document.getElementById('array-form').reset();
+        idInput.disabled = false;
+      }
+
+      document.getElementById('array-modal-overlay').classList.add('active');
+    }
+
+    window.editArray = async (id) => {
+      try {
+        const arr = await API.getArray(id);
+        openArrayModal(arr);
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      }
+    };
+
+    window.deleteArray = (id) => {
+      UI.showConfirmDialog({
+        title: 'Delete Solar Array',
+        message: `Are you sure you want to delete Array #${id}? Deletion will be rejected if any feeds, panels, inverters, or readings depend on it.`,
+        onConfirm: async () => {
+          try {
+            await API.deleteArray(id);
+            UI.showToast(`Solar Array #${id} deleted successfully.`, 'success');
+            await loadArrays();
+          } catch (err) {
+            UI.showToast(err.message, 'error');
+          }
+        }
+      });
+    };
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const submitBtn = document.getElementById('array-submit-btn');
+      UI.setButtonLoading(submitBtn, true, isEditing ? 'Saving...' : 'Adding...');
+
+      const payload = {
+        array_id: Number(document.getElementById('array_id').value),
+        array_location: document.getElementById('array_location').value.trim(),
+        inverter_brand: document.getElementById('inverter_brand').value.trim(),
+        panel_count: Number(document.getElementById('panel_count').value)
+      };
+
+      try {
+        if (isEditing) {
+          await API.updateArray(editingId, {
+            array_location: payload.array_location,
+            inverter_brand: payload.inverter_brand,
+            panel_count: payload.panel_count
+          });
+          UI.showToast(`Solar Array #${editingId} updated successfully.`, 'success');
+        } else {
+          await API.createArray(payload);
+          UI.showToast(`Solar Array #${payload.array_id} created successfully.`, 'success');
+        }
+
+        document.getElementById('array-modal-overlay').classList.remove('active');
+        await loadArrays();
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      } finally {
+        UI.setButtonLoading(submitBtn, false);
+      }
+    }
+  </script>
+</body>
+</html>

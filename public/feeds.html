@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Power Grid Feeds - Renewable Solar Farm Management System</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <div id="sidebar-container"></div>
+
+    <div class="main-wrapper">
+      <div id="topbar-container"></div>
+
+      <main class="page-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--brand-blue)"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              Power Grid Feeds
+            </h1>
+            <p class="page-subtitle">1:1 High-voltage transmission lines connecting solar arrays to substations</p>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="add-feed-btn">
+              <span>+ Add Grid Feed</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input type="text" class="search-input" id="search-feeds" placeholder="Search feeds by ID, substation, array...">
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-dim);" id="feed-count-badge">Loading...</div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="feeds-table">
+              <thead>
+                <tr>
+                  <th>Feed ID (PK)</th>
+                  <th>Connected Array (1:1 FK)</th>
+                  <th>Target Substation (FK)</th>
+                  <th>Line Voltage (kV)</th>
+                  <th>Hourly Output (MW/hr)</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="feeds-tbody">
+                <tr><td colspan="6" style="text-align: center; padding: 36px;"><div class="spinner"></div>Loading grid feeds...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal for Add/Edit Power Grid Feed -->
+  <div class="modal-overlay" id="feed-modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="feed-modal-title">Add New Grid Feed</h3>
+        <button class="modal-close" id="feed-modal-close">&times;</button>
+      </div>
+      <form id="feed-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="feed_id">Feed ID <span class="required">*</span></label>
+            <input class="form-input" type="text" id="feed_id" required maxlength="20" placeholder="e.g. FED-906">
+            <div class="form-hint">Primary Key (e.g. FED-901 to FED-905)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="array_id">Solar Array (1:1 Relationship) <span class="required">*</span></label>
+            <select class="form-select" id="array_id" required>
+              <option value="">Select a Solar Array...</option>
+            </select>
+            <div class="form-hint">Each array can connect to at most one feed (UNIQUE constraint)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="substation_name">Connected Substation <span class="required">*</span></label>
+            <select class="form-select" id="substation_name" required>
+              <option value="">Select a Substation...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="line_voltage_kv">Line Voltage (kV) <span class="required">*</span></label>
+            <select class="form-select" id="line_voltage_kv" required>
+              <option value="115">115 kV</option>
+              <option value="230">230 kV</option>
+              <option value="400">400 kV</option>
+            </select>
+            <div class="form-hint">CHECK constraint allows 115, 230, or 400 kV</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="megawatt_output_hr">Megawatt Output / hr <span class="required">*</span></label>
+            <input class="form-input" type="number" id="megawatt_output_hr" required min="0" step="0.01" placeholder="e.g. 24.80">
+            <div class="form-hint">Must be greater than or equal to 0</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="feed-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="feed-submit-btn">Save Feed</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    let isEditing = false;
+    let editingId = null;
+    let cachedSubstations = [];
+    let cachedArrays = [];
+    let cachedFeeds = [];
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      UI.initLayout('feeds');
+      const user = await UI.requireAuthentication();
+      if (!user) return;
+
+      UI.setupTableSearch('search-feeds', 'feeds-table', 'feed-count-badge');
+      await Promise.all([loadFeeds(), loadDropdownData()]);
+
+      const modalOverlay = document.getElementById('feed-modal-overlay');
+      const addBtn = document.getElementById('add-feed-btn');
+      const closeBtn = document.getElementById('feed-modal-close');
+      const cancelBtn = document.getElementById('feed-modal-cancel');
+
+      addBtn.addEventListener('click', () => openFeedModal());
+      closeBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+      cancelBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+
+      document.getElementById('feed-form').addEventListener('submit', handleFormSubmit);
+    });
+
+    async function loadDropdownData() {
+      try {
+        [cachedSubstations, cachedArrays] = await Promise.all([
+          API.getSubstations(),
+          API.getArrays()
+        ]);
+      } catch (err) {
+        console.error('Error fetching dropdown references:', err);
+      }
+    }
+
+    async function loadFeeds() {
+      const tbody = document.getElementById('feeds-tbody');
+      const countBadge = document.getElementById('feed-count-badge');
+      try {
+        const feeds = await API.getFeeds();
+        cachedFeeds = feeds || [];
+        countBadge.textContent = `${feeds.length} grid feed(s) found`;
+        tbody.innerHTML = '';
+
+        if (feeds.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-dim); padding: 32px;">No grid feeds found in database.</td></tr>`;
+          return;
+        }
+
+        feeds.forEach(f => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><span class="badge badge-tag">${UI.esc(f.feed_id)}</span></td>
+            <td><a href="/arrays.html" style="color: var(--bright-blue); text-decoration: none; font-weight: 600;">Array #${UI.esc(f.array_id)}</a></td>
+            <td><a href="/substations.html" style="color: var(--bright-blue); text-decoration: none;">${UI.esc(f.substation_name)}</a></td>
+            <td><span class="badge badge-tag">${UI.esc(f.line_voltage_kv)} kV</span></td>
+            <td style="color: var(--text-main); font-weight: 600;">${Number(f.megawatt_output_hr).toFixed(2)} MW/hr</td>
+            <td style="text-align: right;">
+              <div class="table-actions" style="justify-content: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="editFeed('${encodeURIComponent(f.feed_id)}')">Edit</button>
+                <button class="btn-icon delete" title="Delete" onclick="deleteFeed('${encodeURIComponent(f.feed_id)}')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.cssText = 'text-align: center; color: var(--accent-danger); padding: 24px;';
+        td.textContent = 'Failed to load feeds: ' + (err.message || 'Unknown error');
+        const errRow = document.createElement('tr');
+        errRow.appendChild(td);
+        tbody.innerHTML = '';
+        tbody.appendChild(errRow);
+      }
+    }
+
+    function populateDropdowns(currentSubstation = '', currentArray = '') {
+      const subSelect = document.getElementById('substation_name');
+      const arrSelect = document.getElementById('array_id');
+
+      subSelect.innerHTML = '<option value="">Select a Substation...</option>';
+      cachedSubstations.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.substation_name;
+        opt.textContent = `${s.substation_name} (${s.location})`;
+        if (s.substation_name === currentSubstation) opt.selected = true;
+        subSelect.appendChild(opt);
+      });
+
+      arrSelect.innerHTML = '<option value="">Select a Solar Array...</option>';
+      const assignedArrayIds = new Set(
+        cachedFeeds
+          .filter(f => !isEditing || f.feed_id !== editingId)
+          .map(f => Number(f.array_id))
+      );
+
+      cachedArrays.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a.array_id;
+        const isAssigned = assignedArrayIds.has(Number(a.array_id));
+        if (isAssigned) {
+          opt.disabled = true;
+          opt.textContent = `Array #${a.array_id} - ${a.array_location} (Assigned to another feed)`;
+        } else {
+          opt.textContent = `Array #${a.array_id} - ${a.array_location}`;
+        }
+        if (Number(a.array_id) === Number(currentArray)) {
+          opt.selected = true;
+          opt.disabled = false;
+        }
+        arrSelect.appendChild(opt);
+      });
+    }
+
+    function openFeedModal(feed = null) {
+      isEditing = !!feed;
+      editingId = feed ? feed.feed_id : null;
+
+      const titleEl = document.getElementById('feed-modal-title');
+      const idInput = document.getElementById('feed_id');
+      const voltInput = document.getElementById('line_voltage_kv');
+      const mwInput = document.getElementById('megawatt_output_hr');
+
+      populateDropdowns(feed ? feed.substation_name : '', feed ? feed.array_id : '');
+
+      if (isEditing) {
+        titleEl.textContent = 'Edit Power Grid Feed';
+        idInput.value = feed.feed_id;
+        idInput.disabled = true;
+        voltInput.value = feed.line_voltage_kv;
+        mwInput.value = feed.megawatt_output_hr;
+      } else {
+        titleEl.textContent = 'Add New Grid Feed';
+        document.getElementById('feed-form').reset();
+        idInput.disabled = false;
+        voltInput.value = '115';
+      }
+
+      document.getElementById('feed-modal-overlay').classList.add('active');
+    }
+
+    window.editFeed = async (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      try {
+        const feed = await API.getFeed(id);
+        openFeedModal(feed);
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      }
+    };
+
+    window.deleteFeed = (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      UI.showConfirmDialog({
+        title: 'Delete Power Grid Feed',
+        message: `Are you sure you want to delete '${id}'? Deletion will be rejected if any maintenance records depend on it.`,
+        onConfirm: async () => {
+          try {
+            await API.deleteFeed(id);
+            UI.showToast(`Power Grid Feed '${id}' deleted successfully.`, 'success');
+            await loadFeeds();
+          } catch (err) {
+            UI.showToast(err.message, 'error');
+          }
+        }
+      });
+    };
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const submitBtn = document.getElementById('feed-submit-btn');
+      UI.setButtonLoading(submitBtn, true, isEditing ? 'Saving...' : 'Adding...');
+
+      const payload = {
+        feed_id: document.getElementById('feed_id').value.trim(),
+        substation_name: document.getElementById('substation_name').value,
+        line_voltage_kv: Number(document.getElementById('line_voltage_kv').value),
+        megawatt_output_hr: Number(document.getElementById('megawatt_output_hr').value),
+        array_id: Number(document.getElementById('array_id').value)
+      };
+
+      try {
+        if (isEditing) {
+          await API.updateFeed(editingId, {
+            substation_name: payload.substation_name,
+            line_voltage_kv: payload.line_voltage_kv,
+            megawatt_output_hr: payload.megawatt_output_hr,
+            array_id: payload.array_id
+          });
+          UI.showToast(`Feed '${editingId}' updated successfully.`, 'success');
+        } else {
+          await API.createFeed(payload);
+          UI.showToast(`Feed '${payload.feed_id}' created successfully.`, 'success');
+        }
+
+        document.getElementById('feed-modal-overlay').classList.remove('active');
+        await loadFeeds();
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      } finally {
+        UI.setButtonLoading(submitBtn, false);
+      }
+    }
+  </script>
+</body>
+</html>

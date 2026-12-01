@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inverters - Renewable Solar Farm Management System</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <div id="sidebar-container"></div>
+
+    <div class="main-wrapper">
+      <div id="topbar-container"></div>
+
+      <main class="page-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--brand-blue)"><path d="M19 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V5a2 2 0 00-2-2zm-7 14l-4-4h3V7h2v6h3l-4 4z"/></svg>
+              Inverters
+            </h1>
+            <p class="page-subtitle">Manage power conversion units transforming DC solar energy into AC grid power</p>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="add-inverter-btn">
+              <span>+ Add Inverter</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input type="text" class="search-input" id="search-inverters" placeholder="Search inverters by ID, brand, array...">
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-dim);" id="inverter-count-badge">Loading...</div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="inverters-table">
+              <thead>
+                <tr>
+                  <th>Inverter ID (PK)</th>
+                  <th>Solar Array (FK)</th>
+                  <th>Brand</th>
+                  <th>Capacity (kW)</th>
+                  <th>Operational Status</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="inverters-tbody">
+                <tr><td colspan="6" style="text-align: center; padding: 36px;"><div class="spinner"></div>Loading inverters...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal for Add/Edit Inverter -->
+  <div class="modal-overlay" id="inverter-modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="inverter-modal-title">Add New Inverter</h3>
+        <button class="modal-close" id="inverter-modal-close">&times;</button>
+      </div>
+      <form id="inverter-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="inverter_id">Inverter ID <span class="required">*</span></label>
+            <input class="form-input" type="text" id="inverter_id" required maxlength="20" placeholder="e.g. INV-506">
+            <div class="form-hint">Primary Key (e.g. INV-501 to INV-505)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="array_id">Solar Array <span class="required">*</span></label>
+            <select class="form-select" id="array_id" required>
+              <option value="">Select a Solar Array...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inverter_brand">Inverter Brand <span class="required">*</span></label>
+            <input class="form-input" type="text" id="inverter_brand" required maxlength="50" placeholder="e.g. InvenTech, PowerSync">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="rated_capacity_kw">Rated Capacity (kW) <span class="required">*</span></label>
+            <input class="form-input" type="number" id="rated_capacity_kw" required min="0.1" step="0.01" placeholder="e.g. 5000">
+            <div class="form-hint">Must be greater than 0</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="operational_status">Operational Status <span class="required">*</span></label>
+            <select class="form-select" id="operational_status" required>
+              <option value="Operational">Operational</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Standby">Standby</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="inverter-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="inverter-submit-btn">Save Inverter</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    let isEditing = false;
+    let editingId = null;
+    let cachedArrays = [];
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      UI.initLayout('inverters');
+      const user = await UI.requireAuthentication();
+      if (!user) return;
+
+      UI.setupTableSearch('search-inverters', 'inverters-table', 'inverter-count-badge');
+      await Promise.all([loadInverters(), loadArraysDropdown()]);
+
+      const modalOverlay = document.getElementById('inverter-modal-overlay');
+      const addBtn = document.getElementById('add-inverter-btn');
+      const closeBtn = document.getElementById('inverter-modal-close');
+      const cancelBtn = document.getElementById('inverter-modal-cancel');
+
+      addBtn.addEventListener('click', () => openInverterModal());
+      closeBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+      cancelBtn.addEventListener('click', () => modalOverlay.classList.remove('active'));
+
+      document.getElementById('inverter-form').addEventListener('submit', handleFormSubmit);
+    });
+
+    async function loadArraysDropdown() {
+      try {
+        cachedArrays = await API.getArrays();
+      } catch (err) {
+        console.error('Error fetching arrays:', err);
+      }
+    }
+
+    async function loadInverters() {
+      const tbody = document.getElementById('inverters-tbody');
+      const countBadge = document.getElementById('inverter-count-badge');
+      try {
+        const inverters = await API.getInverters();
+        countBadge.textContent = `${inverters.length} inverter(s) found`;
+        tbody.innerHTML = '';
+
+        if (inverters.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-dim); padding: 32px;">No inverters found in database.</td></tr>`;
+          return;
+        }
+
+        inverters.forEach(inv => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><span class="badge badge-tag">${UI.esc(inv.inverter_id)}</span></td>
+            <td><a href="/arrays.html" style="color: var(--bright-blue); text-decoration: none; font-weight: 600;">Array #${UI.esc(inv.array_id)}</a> <span style="font-size: 0.75rem; color: var(--text-dim);">(${UI.esc(inv.array_location || '')})</span></td>
+            <td><strong>${UI.esc(inv.inverter_brand)}</strong></td>
+            <td style="color: var(--text-main); font-weight: 600;">${Number(inv.rated_capacity_kw).toLocaleString()} kW</td>
+            <td>${UI.createStatusBadge(inv.operational_status)}</td>
+            <td style="text-align: right;">
+              <div class="table-actions" style="justify-content: flex-end;">
+                <button class="btn btn-secondary btn-sm" onclick="editInverter('${encodeURIComponent(inv.inverter_id)}')">Edit</button>
+                <button class="btn-icon delete" title="Delete" onclick="deleteInverter('${encodeURIComponent(inv.inverter_id)}')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.cssText = 'text-align: center; color: var(--accent-danger); padding: 24px;';
+        td.textContent = 'Failed to load inverters: ' + (err.message || 'Unknown error');
+        const errRow = document.createElement('tr');
+        errRow.appendChild(td);
+        tbody.innerHTML = '';
+        tbody.appendChild(errRow);
+      }
+    }
+
+    function populateArrayDropdown(selectedArrayId = '') {
+      const select = document.getElementById('array_id');
+      select.innerHTML = '<option value="">Select a Solar Array...</option>';
+      cachedArrays.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a.array_id;
+        opt.textContent = `Array #${a.array_id} - ${a.array_location}`;
+        if (Number(a.array_id) === Number(selectedArrayId)) opt.selected = true;
+        select.appendChild(opt);
+      });
+    }
+
+    function openInverterModal(inverter = null) {
+      isEditing = !!inverter;
+      editingId = inverter ? inverter.inverter_id : null;
+
+      const titleEl = document.getElementById('inverter-modal-title');
+      const idInput = document.getElementById('inverter_id');
+      const brandInput = document.getElementById('inverter_brand');
+      const capInput = document.getElementById('rated_capacity_kw');
+      const statusInput = document.getElementById('operational_status');
+
+      populateArrayDropdown(inverter ? inverter.array_id : '');
+
+      if (isEditing) {
+        titleEl.textContent = 'Edit Inverter';
+        idInput.value = inverter.inverter_id;
+        idInput.disabled = true;
+        brandInput.value = inverter.inverter_brand;
+        capInput.value = inverter.rated_capacity_kw;
+        statusInput.value = inverter.operational_status;
+      } else {
+        titleEl.textContent = 'Add New Inverter';
+        document.getElementById('inverter-form').reset();
+        idInput.disabled = false;
+        statusInput.value = 'Operational';
+      }
+
+      document.getElementById('inverter-modal-overlay').classList.add('active');
+    }
+
+    window.editInverter = async (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      try {
+        const inv = await API.getInverter(id);
+        openInverterModal(inv);
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      }
+    };
+
+    window.deleteInverter = (encodedId) => {
+      const id = decodeURIComponent(encodedId);
+      UI.showConfirmDialog({
+        title: 'Delete Inverter',
+        message: `Are you sure you want to delete '${id}'?`,
+        onConfirm: async () => {
+          try {
+            await API.deleteInverter(id);
+            UI.showToast(`Inverter '${id}' deleted successfully.`, 'success');
+            await loadInverters();
+          } catch (err) {
+            UI.showToast(err.message, 'error');
+          }
+        }
+      });
+    };
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const submitBtn = document.getElementById('inverter-submit-btn');
+      UI.setButtonLoading(submitBtn, true, isEditing ? 'Saving...' : 'Adding...');
+
+      const payload = {
+        inverter_id: document.getElementById('inverter_id').value.trim(),
+        array_id: Number(document.getElementById('array_id').value),
+        inverter_brand: document.getElementById('inverter_brand').value.trim(),
+        rated_capacity_kw: Number(document.getElementById('rated_capacity_kw').value),
+        operational_status: document.getElementById('operational_status').value
+      };
+
+      try {
+        if (isEditing) {
+          await API.updateInverter(editingId, {
+            array_id: payload.array_id,
+            inverter_brand: payload.inverter_brand,
+            rated_capacity_kw: payload.rated_capacity_kw,
+            operational_status: payload.operational_status
+          });
+          UI.showToast(`Inverter '${editingId}' updated successfully.`, 'success');
+        } else {
+          await API.createInverter(payload);
+          UI.showToast(`Inverter '${payload.inverter_id}' created successfully.`, 'success');
+        }
+
+        document.getElementById('inverter-modal-overlay').classList.remove('active');
+        await loadInverters();
+      } catch (err) {
+        UI.showToast(err.message, 'error');
+      } finally {
+        UI.setButtonLoading(submitBtn, false);
+      }
+    }
+  </script>
+</body>
+</html>
